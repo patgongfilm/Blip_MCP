@@ -17,9 +17,9 @@ const WINDOWS_RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 export function defaultOutboxRoot() {
   if (process.env.BLIP_MCP_HOME) return join(process.env.BLIP_MCP_HOME, "outbox");
   if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", "blip-mcp", "outbox");
-  if (process.platform === "win32") {
-    return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "blip-mcp", "outbox");
-  }
+  // Windows uses the temp folder, not %LOCALAPPDATA%: when the server is started by a Store (MSIX)
+  // app such as the Claude desktop app, its writes under AppData are redirected into that app's
+  // private folder, where Blip can't find the file. The temp folder is not redirected.
   return join(tmpdir(), "blip-mcp", "outbox");
 }
 

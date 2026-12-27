@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -30144,9 +30143,6 @@ var WINDOWS_RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 function defaultOutboxRoot() {
   if (process.env.BLIP_MCP_HOME) return join3(process.env.BLIP_MCP_HOME, "outbox");
   if (process.platform === "darwin") return join3(homedir2(), "Library", "Application Support", "blip-mcp", "outbox");
-  if (process.platform === "win32") {
-    return join3(process.env.LOCALAPPDATA ?? join3(homedir2(), "AppData", "Local"), "blip-mcp", "outbox");
-  }
   return join3(tmpdir3(), "blip-mcp", "outbox");
 }
 function textFileName(text) {

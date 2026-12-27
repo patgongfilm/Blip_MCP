@@ -15,8 +15,10 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
 - Registered on the Mac in the Claude desktop app (`claude_desktop_config.json`), with the absolute
   Homebrew Node path as the command. Confirmed loading in the Code tab; Cowork not yet checked.
 - **Runs on real Windows** (2026-12-26, Windows 10, Node 26, Store version of Blip, run from
-  `dist/index.js`): the PowerShell helper connects to Blip's socket; status and recipients pass, and
-  a send to an own device was created. The other tools are not yet tested for real on Windows.
+  `dist/index.js`): the PowerShell helper connects to Blip's socket. Pass: status, recipients, search,
+  send files (to an own device, accepted there), send text (after the outbox fix below), list, wait,
+  remove, settings (changed and restored). Not yet tested for real on Windows: pause/resume/cancel,
+  accept and decline; they need someone at a second device.
 - Registered on the PC in the Claude desktop app and confirmed loading in the Code tab. The Store
   version of Claude keeps its config somewhere else than the docs first said (see Known pitfalls).
 
@@ -80,6 +82,12 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
 - Windows: the Store version of the Claude desktop app reads
   `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc\claude_desktop_config.json`, not
   `%APPDATA%\Claude\claude_desktop_config.json` (that folder exists but holds no config).
+- Windows: a server started by a Store (MSIX) app, such as the Claude desktop app, has its writes
+  under `%LOCALAPPDATA%` and `%APPDATA%` redirected into that app's private folder, so Blip can't
+  find files written there (`blip_send_text` failed with "cannot find the path specified"). The
+  temp folder is not redirected, so the text outbox on Windows is `%TEMP%\blip-mcp\outbox`.
+- A send that the other device declines disappears from the sender's history, like a cancel:
+  `blip_wait_for_transfer` then reports that the transfer was removed.
 - Windows: Node can't listen on a Unix socket file either (`listen EACCES`), and can't stat or
   delete one. Anything in the tests that needs the socket file goes through PowerShell.
 - Windows PowerShell 5.1 (.NET Framework): `Socket.Accept` on a Unix socket crashes the process
@@ -88,6 +96,6 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
 
 ## Next steps
 
-1. On the PC: finish a send to an own device, then repeat the rest of the tool table for real
-   (search, send text, list, wait, pause/resume/cancel, remove, settings, accept and decline).
+1. On the PC, with someone at a second device: pause/resume/cancel on a moving transfer, then
+   accept (with `save_path`) and decline an incoming one.
 2. Confirm the tools show up in Cowork, on either computer.

@@ -15,8 +15,8 @@ This repository is public: keep names, emails and device ids of real people out 
   commit, and never leave the local folder out of sync with GitHub.**
 - All 11 tools pass against the real Blip app on macOS (Blip 1.2.9).
 - The PC mirror is set up (2026-12-26): the simulated tests pass on Windows, the server reaches the
-  real Blip app there, and it is registered in the Claude desktop app. Only status, recipients and
-  the start of a send have been tested for real on Windows so far.
+  real Blip app there, and it is registered in the Claude desktop app. 8 of the 11 tools pass for
+  real on Windows; pause/resume/cancel, accept and decline are still to do.
 
 ## What was done in the Mac session
 
@@ -77,9 +77,29 @@ This repository is public: keep names, emails and device ids of real people out 
 4. **Registered the server in the Claude desktop app.** The PC has the Store version of Claude,
    whose config file is not where step 5 below first said. After restarting Claude the tools
    appeared in the Code tab.
-5. **Tested for real** from `dist/index.js`: Blip status and list recipients pass (the PowerShell
-   helper's first run against the real Blip socket). A small file sent to an own device was
-   created and sat at "Waiting for Recipient", because that device does not auto-accept.
+5. **Tested for real** from `dist/index.js` (the PowerShell helper's first run against the real
+   Blip socket):
+
+   | Tool | Result on Windows |
+   | --- | --- |
+   | `blip_status` | Pass |
+   | `blip_list_recipients` | Pass, including online-only |
+   | `blip_search_people` | Pass: finds a known person, returns nothing for a nonsense name |
+   | `blip_send_files` | Pass: to an own device, once accepted there |
+   | `blip_send_text` | Failed at first, pass after the fix in step 6 (transfer created) |
+   | `blip_list_transfers` | Pass: open, needs-response, full history |
+   | `blip_wait_for_transfer` | Pass: times out while waiting, reports a removed transfer |
+   | `blip_control_transfer` | Not tested: needs a moving transfer |
+   | `blip_remove_transfer` | Pass on a finished and on a failed transfer |
+   | `blip_update_settings` | Pass: all five settings changed, then restored |
+   | `blip_respond_to_transfer` | Not tested: needs an incoming transfer |
+
+   The own device used does not auto-accept. Two later test sends to it disappeared while
+   waiting, which is what a decline on the other device looks like from the sender.
+6. **Fixed `blip_send_text` on Windows.** The text outbox was under `%LOCALAPPDATA%`. The Store
+   version of Claude redirects a child process's writes there into its own private folder, so
+   Blip could not find the file. The outbox on Windows is now `%TEMP%\blip-mcp\outbox`
+   (`src/blip/outbox.ts`, `dist/index.js` rebuilt). Restart Claude to load it.
 
 ## Where the server has to run
 
@@ -154,5 +174,5 @@ Run these in PowerShell on the PC. Blip must be installed and signed in.
 
 ## Open items
 
-1. On Windows, finish a real send to an own device and repeat the rest of the tool table.
+1. On Windows, with someone at a second device: pause/resume/cancel, accept and decline.
 2. Confirm the tools show up in Cowork.
