@@ -7,10 +7,12 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
 
 - Built and pushed on branch `claude/compassionate-turing-6hzz59`. `main` has only the initial commit.
 - Tests pass against a simulated Blip (`test/fake-blip.ts`).
-- **Real sends work on macOS** (2026-12-26, Blip 1.2.9): status, list recipients, a file to an
-  own device (phone) and a file to a contact all succeeded, run from `dist/index.js`.
+- **All 11 tools work for real on macOS** (2026-12-26, Blip 1.2.9, run from `dist/index.js`):
+  status, recipients, search, send files (own device and a contact), send text, list, wait,
+  pause/resume/cancel, remove, settings (changed and restored), accept (with `save_path`) and decline.
+- Registered on the Mac in the Claude desktop app (`claude_desktop_config.json`), with the absolute
+  Homebrew Node path as the command. Confirmed loading in the Code tab; Cowork not yet checked.
 - **Never run on real Windows.** That is the next step.
-- Not yet tried for real: send text, people search, accept or decline, pause/resume/cancel, settings.
 
 ## How it works
 
@@ -61,11 +63,15 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
   disk although Blip still holds it open, and nothing can connect. Quit and reopen Blip.
 - A send to an offline device or contact sits at "Waiting for Recipient" (about 20 to 30 seconds
   in the first tests) before it completes; use `blip_wait_for_transfer`.
+- A device without auto-accept leaves a send at "Waiting for Recipient" until someone accepts on
+  it; only cancel is possible then. Pause and resume need a transfer that is moving.
+- A cancelled transfer disappears from Blip's history, so there is nothing to remove afterwards.
+- To test pause/resume with a small file, set `upload_limit_mbps` to 1 first, then restore it to 0.
+- The desktop app does not have Homebrew on its PATH: give it `/opt/homebrew/bin/node`, not `node`.
 
 ## Next steps
 
-1. On the Mac: try send text, people search, and accept or decline of an incoming transfer.
-2. On the PC: register the server, then send a small file to one of your own devices.
-3. If Windows fails, the likely places are the PowerShell helper (Add-Type or the AF_UNIX connect
+1. On the PC: register the server, then send a small file to one of your own devices.
+2. If Windows fails, the likely places are the PowerShell helper (Add-Type or the AF_UNIX connect
    on .NET Framework), the socket path, or starting the Store version of Blip.
-4. Merge the branch into `main` (the condition, a working real send, is met on macOS).
+3. Merge the branch into `main` (the condition, a working real send, is met on macOS).
