@@ -1,7 +1,7 @@
 {
   "name": "blip-mcp",
   "version": "0.1.0",
-  "description": "MCP server for the Blip file transfer app (blip.net). Talks to the Blip app running on this Mac.",
+  "description": "MCP server for the Blip file transfer app (blip.net). Talks to the Blip app running on this computer.",
   "private": true,
   "type": "module",
   "bin": { "blip-mcp": "dist/index.js" },

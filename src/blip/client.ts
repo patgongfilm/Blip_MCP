@@ -6,7 +6,8 @@
  */
 import { createConnection } from "node:net";
 import { DrpcError, unaryCall } from "./drpc";
-import { isMac, launchBlipInBackground, resolveEndpoint } from "./endpoint";
+import { isMac, isWindows, launchBlipInBackground, resolveEndpoint } from "./endpoint";
+import { WindowsBridge } from "./windows-bridge";
 import { EXPECTED_STATE_VERSION, decode, encode, encodeEvent } from "./schema";
 import type { BlipState } from "./types";
 
@@ -84,18 +85,33 @@ export class BlipClient {
       endpoint?: string;
       /** How to start Blip (replaceable for tests). */
       launch?: () => Promise<void>;
+      /** Reach the socket through the Windows helper, run with this PowerShell (for tests). */
+      bridgePowerShell?: string;
     } = {},
-  ) {}
+  ) {
+    if (options.bridgePowerShell || isWindows) {
+      this.bridge = new WindowsBridge(() => this.endpoint(), options.bridgePowerShell);
+    }
+  }
+
+  /** Set on Windows, where Node can't open Blip's socket itself. */
+  private readonly bridge?: WindowsBridge;
+
+  /** Stops the Windows helper, if one was started. */
+  close() {
+    this.bridge?.stop();
+  }
 
   private endpoint() {
     const path = resolveEndpoint(this.options.endpoint);
-    if (!path) throw new BlipNotRunningError("blip-mcp only works on macOS, where the Blip app is installed.");
+    if (!path) throw new BlipNotRunningError("blip-mcp only works on macOS and Windows, where the Blip app runs.");
     return path;
   }
 
-  private exchange(method: string, request: Uint8Array, timeoutMs: number, signal?: AbortSignal) {
+  private async exchange(method: string, request: Uint8Array, timeoutMs: number, signal?: AbortSignal) {
     const path = this.endpoint();
-    return unaryCall(() => createConnection({ path }), method, request, { timeoutMs, signal });
+    const connect = this.bridge ? await this.bridge.connector() : () => createConnection({ path });
+    return unaryCall(connect, method, request, { timeoutMs, signal });
   }
 
   private async call(method: string, request: Uint8Array, timeoutMs: number, signal?: AbortSignal) {
@@ -104,7 +120,7 @@ export class BlipClient {
     } catch (error) {
       if (!isNotListening(error)) throw asIncompatible(error);
     }
-    if (!this.options.launch && !isMac) throw new BlipNotRunningError("Blip isn't running. Open Blip to continue.");
+    if (!this.options.launch && !isMac && !isWindows) throw new BlipNotRunningError("Blip isn't running. Open Blip to continue.");
     // One launch at a time; a failed launch is retried on the next call.
     this.launching ??= this.launchAndWait().finally(() => (this.launching = undefined));
     await this.launching;
@@ -130,6 +146,7 @@ export class BlipClient {
   }
 
   private isListening() {
+    if (this.bridge) return this.bridge.isListening();
     const path = this.endpoint();
     return new Promise<boolean>((resolve) => {
       const socket = createConnection({ path });

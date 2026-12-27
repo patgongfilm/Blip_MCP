@@ -202,3 +202,59 @@ test("the built bundle runs over stdio", async () => {
   assert.match(result.content[0].text, /My Phone/);
   await client.close();
 });
+
+// The Windows helper is plain PowerShell + C#, so PowerShell on any platform can exercise it.
+// Set BLIP_TEST_PWSH to a PowerShell executable to run this.
+test("the Windows helper relays calls to Blip's socket", { skip: !process.env.BLIP_TEST_PWSH }, async () => {
+  const client = new BlipClient({ endpoint: socket, bridgePowerShell: process.env.BLIP_TEST_PWSH });
+  const server = createServer({ client, outboxRoot: outbox });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  const viaBridge = new Client({ name: "test", version: "0" });
+  await viaBridge.connect(b);
+  const run = async (name: string, args: Record<string, unknown>) =>
+    ((await viaBridge.callTool({ name, arguments: args })) as any).content[0].text as string;
+  try {
+    assert.match(await run("blip_list_recipients", {}), /My Phone/);
+    const sent = JSON.parse(await run("blip_send_files", { recipient: "My Phone", paths: [fileA] }));
+    // A long-poll through the helper, with another call running beside it.
+    const [waited, status] = await Promise.all([
+      run("blip_wait_for_transfer", { transfer_id: sent.transfer.id, timeout_seconds: 5 }),
+      run("blip_status", {}),
+    ]);
+    assert.equal(JSON.parse(waited).transfer.status, "Sent");
+    assert.match(status, /me@example.com/);
+
+    // Blip not listening is told apart from a helper failure, so Blip gets started.
+    let launched = 0;
+    const offline = new BlipClient({
+      endpoint: join(dir, "no-such-sock"),
+      bridgePowerShell: process.env.BLIP_TEST_PWSH,
+      launch: async () => void launched++,
+    });
+    await assert.rejects(offline.getState(), /didn't respond|isn't running/);
+    assert.equal(launched, 1);
+    offline.close();
+  } finally {
+    await viaBridge.close();
+    client.close();
+  }
+});
+
+test("the Windows helper refuses connections without the token", { skip: !process.env.BLIP_TEST_PWSH }, async () => {
+  const { WindowsBridge } = await import("../src/blip/windows-bridge");
+  const { createConnection } = await import("node:net");
+  const bridge = new WindowsBridge(() => socket, process.env.BLIP_TEST_PWSH);
+  assert.equal(await bridge.isListening(), true);
+  const port = await (bridge as any).port();
+  const reply = await new Promise<string>((done) => {
+    const raw = createConnection({ host: "127.0.0.1", port });
+    let got = "";
+    raw.write("x".repeat(48));
+    raw.on("data", (chunk) => (got += chunk.toString("hex")));
+    raw.on("close", () => done(got));
+    raw.on("error", () => done(got));
+  });
+  assert.equal(reply, "");
+  bridge.stop();
+});

@@ -1,7 +1,7 @@
 /** The MCP server: Blip's actions as tools. */
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { newId, searchPeople, sendLocations, waitForState } from "./blip/actions";
@@ -31,7 +31,7 @@ export interface ServerOptions {
 function expandPath(path: string) {
   const trimmed = path.trim();
   if (trimmed === "~") return homedir();
-  if (trimmed.startsWith("~/")) return join(homedir(), trimmed.slice(2));
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) return join(homedir(), trimmed.slice(2));
   return trimmed;
 }
 
@@ -86,10 +86,10 @@ export function createServer(options: ServerOptions = {}) {
     { name: SERVER_NAME, version: SERVER_VERSION },
     {
       instructions:
-        "Sends files, folders and text through the Blip app (blip.net) on this Mac, and manages Blip transfers. " +
+        "Sends files, folders and text through the Blip app (blip.net) on this computer, and manages Blip transfers. " +
         "Blip must be installed and signed in; it is started in the background if needed. " +
         "To send: call blip_list_recipients (or blip_search_people for someone who isn't a contact), then " +
-        "blip_send_files or blip_send_text. File paths are absolute paths on this Mac. " +
+        "blip_send_files or blip_send_text. File paths are absolute paths on this computer. " +
         "Sending delivers real files to real people: only send what the user asked for, to whom they asked.",
     },
   );
@@ -216,7 +216,7 @@ export function createServer(options: ServerOptions = {}) {
         "use blip_wait_for_transfer or blip_list_transfers to follow it. Files go to your own devices right away; other people may need to accept.",
       inputSchema: {
         recipient: recipientArg,
-        paths: z.array(z.string().min(1)).min(1).describe("Absolute paths of the files and folders on this Mac. ~ is expanded."),
+        paths: z.array(z.string().min(1)).min(1).describe("Absolute paths of the files and folders on this computer. ~ is expanded."),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
@@ -266,7 +266,7 @@ export function createServer(options: ServerOptions = {}) {
         if (!started) removeOutboxEntry(outboxRoot, transferId);
         throw error;
       }
-      return { sent_to: to.name, transfer_id: transferId, file_name: path.split("/").pop() };
+      return { sent_to: to.name, transfer_id: transferId, file_name: basename(path) };
     },
   );
 

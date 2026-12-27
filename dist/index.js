@@ -20072,9 +20072,9 @@ var StdioServerTransport = class {
 };
 
 // src/server.ts
-import { existsSync as existsSync2 } from "node:fs";
+import { existsSync as existsSync3 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { isAbsolute, join as join3, resolve } from "node:path";
+import { basename, isAbsolute, join as join4, resolve } from "node:path";
 
 // node_modules/zod/v3/external.js
 var external_exports = {};
@@ -28709,27 +28709,313 @@ async function searchPeople(client, query, timeoutMs = 1e4) {
 }
 
 // src/blip/client.ts
-import { createConnection } from "node:net";
+import { createConnection as createConnection2 } from "node:net";
 
 // src/blip/endpoint.ts
 import { execFile } from "node:child_process";
-import { homedir } from "node:os";
+import { existsSync as existsSync2 } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 var execFileAsync = promisify(execFile);
 var isMac = process.platform === "darwin";
+var isWindows = process.platform === "win32";
 var MAC_BUNDLE_ID = "net.blip.macos";
 var MAC_TEAM_GROUP = "AY8UB8KTUX.blip";
+var WINDOWS_SOCKET_DIR = "net.blip.desktop";
+var WINDOWS_PACKAGE_FAMILY = "BlipStudioInc.BlipApp_eydxbjyejh39j";
+function localAppData() {
+  return process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local");
+}
 function resolveEndpoint(override) {
   const explicit = (override ?? process.env.BLIP_ENDPOINT)?.trim();
   if (explicit) return explicit;
   if (isMac) return join(homedir(), "Library", "Group Containers", MAC_TEAM_GROUP, "Library", "Caches", "sock");
+  if (isWindows) {
+    const candidates = [.../* @__PURE__ */ new Set([tmpdir(), join(localAppData(), "Temp")])].map(
+      (dir) => join(dir, WINDOWS_SOCKET_DIR, "sock")
+    );
+    return candidates.find((path) => existsSync2(path)) ?? candidates[0];
+  }
   return void 0;
 }
 async function launchBlipInBackground() {
-  if (!isMac) throw new Error("Blip can only be started on macOS.");
-  await execFileAsync("/usr/bin/open", ["-g", "-b", MAC_BUNDLE_ID]);
+  if (isMac) {
+    await execFileAsync("/usr/bin/open", ["-g", "-b", MAC_BUNDLE_ID]);
+  } else if (isWindows) {
+    if (!existsSync2(join(localAppData(), "Packages", WINDOWS_PACKAGE_FAMILY))) throw new Error("Blip isn't installed.");
+    await execFileAsync("explorer.exe", [`shell:AppsFolder\\${WINDOWS_PACKAGE_FAMILY}!Blip`]).catch(() => {
+    });
+  } else {
+    throw new Error("Blip can only be started on macOS and Windows.");
+  }
 }
+
+// src/blip/windows-bridge.ts
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
+import { tmpdir as tmpdir2 } from "node:os";
+import { join as join2 } from "node:path";
+import { Duplex } from "node:stream";
+var HELPER_SCRIPT = String.raw`param([string]$SocketPath, [int]$ParentPid)
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+
+namespace BlipBridge
+{
+    public class UnixEndPoint : EndPoint
+    {
+        private readonly byte[] path;
+        public UnixEndPoint(string socketPath) { path = Encoding.UTF8.GetBytes(socketPath); }
+        public override AddressFamily AddressFamily { get { return AddressFamily.Unix; } }
+        public override SocketAddress Serialize()
+        {
+            SocketAddress address = new SocketAddress(AddressFamily.Unix, 2 + path.Length + 1);
+            for (int i = 0; i < path.Length; i++) address[2 + i] = path[i];
+            address[2 + path.Length] = 0;
+            return address;
+        }
+        public override EndPoint Create(SocketAddress address) { return this; }
+    }
+
+    public static class Program
+    {
+        private static string socketPath;
+        private static byte[] token;
+
+        public static void Run(string path, int parentPid)
+        {
+            socketPath = path;
+            token = Encoding.ASCII.GetBytes(Environment.GetEnvironmentVariable("BLIP_BRIDGE_TOKEN") ?? "");
+            if (token.Length < 32) throw new Exception("missing token");
+            if (Encoding.UTF8.GetByteCount(path) > 107) throw new Exception("socket path too long");
+
+            Thread watcher = new Thread(delegate()
+            {
+                try { Process.GetProcessById(parentPid).WaitForExit(); } catch (Exception) { }
+                Environment.Exit(0);
+            });
+            watcher.IsBackground = true;
+            watcher.Start();
+
+            TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            Console.Out.WriteLine("PORT " + ((IPEndPoint)listener.LocalEndpoint).Port);
+            Console.Out.Flush();
+            while (true)
+            {
+                TcpClient client = listener.AcceptTcpClient();
+                Thread worker = new Thread(delegate() { Serve(client); });
+                worker.IsBackground = true;
+                worker.Start();
+            }
+        }
+
+        private static void Serve(TcpClient client)
+        {
+            Socket unix = null;
+            try
+            {
+                client.NoDelay = true;
+                NetworkStream tcp = client.GetStream();
+                tcp.ReadTimeout = 5000;
+                byte[] got = new byte[token.Length];
+                int have = 0;
+                while (have < got.Length)
+                {
+                    int read = tcp.Read(got, have, got.Length - have);
+                    if (read <= 0) return;
+                    have += read;
+                }
+                int diff = 0;
+                for (int i = 0; i < got.Length; i++) diff |= got[i] ^ token[i];
+                if (diff != 0) return;
+                tcp.ReadTimeout = Timeout.Infinite;
+
+                unix = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+                try { unix.Connect(new UnixEndPoint(socketPath)); }
+                catch (Exception) { tcp.WriteByte(0); return; }
+                tcp.WriteByte(1);
+
+                Socket blip = unix;
+                Thread up = new Thread(delegate()
+                {
+                    try
+                    {
+                        byte[] buffer = new byte[65536];
+                        while (true)
+                        {
+                            int read = tcp.Read(buffer, 0, buffer.Length);
+                            if (read <= 0) break;
+                            int sent = 0;
+                            while (sent < read) sent += blip.Send(buffer, sent, read - sent, SocketFlags.None);
+                        }
+                    }
+                    catch (Exception) { }
+                    try { blip.Close(); } catch (Exception) { }
+                    try { client.Close(); } catch (Exception) { }
+                });
+                up.IsBackground = true;
+                up.Start();
+
+                byte[] down = new byte[65536];
+                while (true)
+                {
+                    int read = unix.Receive(down, 0, down.Length, SocketFlags.None);
+                    if (read <= 0) break;
+                    tcp.Write(down, 0, read);
+                }
+            }
+            catch (Exception) { }
+            finally
+            {
+                try { if (unix != null) unix.Close(); } catch (Exception) { }
+                try { client.Close(); } catch (Exception) { }
+            }
+        }
+    }
+}
+'@
+[BlipBridge.Program]::Run($SocketPath, $ParentPid)
+`;
+var START_TIMEOUT_MS = 3e4;
+function notListening() {
+  return Object.assign(new Error("Blip isn't listening"), { code: "ECONNREFUSED" });
+}
+function bridgeError(detail) {
+  return Object.assign(new Error(`The Windows helper that connects to Blip failed: ${detail}`), { code: "EBRIDGE" });
+}
+function defaultPowerShell() {
+  const root2 = process.env.SystemRoot ?? "C:\\Windows";
+  return join2(root2, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+}
+var WindowsBridge = class {
+  constructor(socketPath, powershell = defaultPowerShell()) {
+    this.socketPath = socketPath;
+    this.powershell = powershell;
+  }
+  child;
+  ready;
+  token = randomBytes(24).toString("hex");
+  /** Starts the helper if it isn't running and returns its port. */
+  port() {
+    this.ready ??= this.start().catch((error2) => {
+      this.ready = void 0;
+      throw error2;
+    });
+    return this.ready;
+  }
+  start() {
+    const dir = join2(tmpdir2(), "blip-mcp");
+    mkdirSync(dir, { recursive: true });
+    const script = join2(dir, "blip-bridge.ps1");
+    writeFileSync(script, HELPER_SCRIPT, "utf8");
+    const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script];
+    const child = spawn(this.powershell, [...args, "-SocketPath", this.socketPath(), "-ParentPid", String(process.pid)], {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      env: { ...process.env, BLIP_BRIDGE_TOKEN: this.token }
+    });
+    this.child = child;
+    process.once("exit", () => child.kill());
+    return new Promise((done, failed) => {
+      let out = "";
+      let err = "";
+      const timer = setTimeout(() => {
+        child.kill();
+        failed(bridgeError("it didn't start in time"));
+      }, START_TIMEOUT_MS);
+      child.stdout.on("data", (chunk) => {
+        out += chunk.toString("utf8");
+        const match = /PORT (\d+)/.exec(out);
+        if (match) {
+          clearTimeout(timer);
+          done(Number(match[1]));
+        }
+      });
+      child.stderr.on("data", (chunk) => err = (err + chunk.toString("utf8")).slice(-2e3));
+      child.on("error", (error2) => {
+        clearTimeout(timer);
+        failed(bridgeError(error2.message));
+      });
+      child.on("exit", (code) => {
+        clearTimeout(timer);
+        if (this.child === child) {
+          this.child = void 0;
+          this.ready = void 0;
+        }
+        failed(bridgeError(err.trim() || `it stopped (exit code ${code})`));
+      });
+      child.unref();
+      child.stdout.unref?.();
+      child.stderr.unref?.();
+    });
+  }
+  /** A connection to Blip through the helper. Emits ECONNREFUSED when Blip isn't listening. */
+  async connector() {
+    const port = await this.port();
+    return () => {
+      const socket = createConnection({ host: "127.0.0.1", port });
+      socket.write(this.token);
+      let awaitingStatus = true;
+      const stream = new Duplex({
+        write: (chunk, encoding, callback) => socket.write(chunk, encoding, callback),
+        read: () => {
+        },
+        destroy: (error2, callback) => {
+          socket.destroy();
+          callback(error2);
+        }
+      });
+      socket.on("data", (chunk) => {
+        let data = chunk;
+        if (awaitingStatus) {
+          awaitingStatus = false;
+          if (data[0] !== 1) return void stream.destroy(notListening());
+          data = data.subarray(1);
+          if (!data.length) return;
+        }
+        stream.push(data);
+      });
+      socket.on("error", (error2) => stream.destroy(bridgeError(error2.message)));
+      socket.on("close", () => stream.destroy(awaitingStatus ? bridgeError("it closed the connection") : void 0));
+      return stream;
+    };
+  }
+  /** Whether Blip accepts a connection right now. */
+  async isListening() {
+    let port;
+    try {
+      port = await this.port();
+    } catch {
+      return false;
+    }
+    return new Promise((done) => {
+      const socket = createConnection({ host: "127.0.0.1", port });
+      socket.write(this.token);
+      const finish = (value) => {
+        socket.destroy();
+        done(value);
+      };
+      socket.once("data", (chunk) => finish(chunk[0] === 1));
+      socket.once("error", () => finish(false));
+      socket.once("close", () => finish(false));
+    });
+  }
+  stop() {
+    this.child?.kill();
+    this.child = void 0;
+    this.ready = void 0;
+  }
+};
 
 // node_modules/long/index.js
 var wasm = null;
@@ -29749,16 +30035,26 @@ function userMessage(error2) {
 var BlipClient = class {
   constructor(options = {}) {
     this.options = options;
+    if (options.bridgePowerShell || isWindows) {
+      this.bridge = new WindowsBridge(() => this.endpoint(), options.bridgePowerShell);
+    }
   }
   launching;
+  /** Set on Windows, where Node can't open Blip's socket itself. */
+  bridge;
+  /** Stops the Windows helper, if one was started. */
+  close() {
+    this.bridge?.stop();
+  }
   endpoint() {
     const path = resolveEndpoint(this.options.endpoint);
-    if (!path) throw new BlipNotRunningError("blip-mcp only works on macOS, where the Blip app is installed.");
+    if (!path) throw new BlipNotRunningError("blip-mcp only works on macOS and Windows, where the Blip app runs.");
     return path;
   }
-  exchange(method, request, timeoutMs, signal) {
+  async exchange(method, request, timeoutMs, signal) {
     const path = this.endpoint();
-    return unaryCall(() => createConnection({ path }), method, request, { timeoutMs, signal });
+    const connect = this.bridge ? await this.bridge.connector() : () => createConnection2({ path });
+    return unaryCall(connect, method, request, { timeoutMs, signal });
   }
   async call(method, request, timeoutMs, signal) {
     try {
@@ -29766,7 +30062,7 @@ var BlipClient = class {
     } catch (error2) {
       if (!isNotListening(error2)) throw asIncompatible(error2);
     }
-    if (!this.options.launch && !isMac) throw new BlipNotRunningError("Blip isn't running. Open Blip to continue.");
+    if (!this.options.launch && !isMac && !isWindows) throw new BlipNotRunningError("Blip isn't running. Open Blip to continue.");
     this.launching ??= this.launchAndWait().finally(() => this.launching = void 0);
     await this.launching;
     try {
@@ -29789,9 +30085,10 @@ var BlipClient = class {
     throw new BlipNotRunningError("Blip was started but didn't respond.");
   }
   isListening() {
+    if (this.bridge) return this.bridge.isListening();
     const path = this.endpoint();
     return new Promise((resolve2) => {
-      const socket = createConnection({ path });
+      const socket = createConnection2({ path });
       socket.once("connect", () => {
         socket.destroy();
         resolve2(true);
@@ -29837,16 +30134,20 @@ var BlipClient = class {
 };
 
 // src/blip/outbox.ts
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir as homedir2, tmpdir } from "node:os";
-import { join as join2 } from "node:path";
+import { mkdirSync as mkdirSync2, readdirSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir as homedir2, tmpdir as tmpdir3 } from "node:os";
+import { join as join3 } from "node:path";
 var MAX_NAME_LENGTH = 128;
 var MAX_NAME_BYTES = 200;
 var GRACE_MS = 10 * 60 * 1e3;
+var WINDOWS_RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 function defaultOutboxRoot() {
-  if (process.env.BLIP_MCP_HOME) return join2(process.env.BLIP_MCP_HOME, "outbox");
-  if (process.platform === "darwin") return join2(homedir2(), "Library", "Application Support", "blip-mcp", "outbox");
-  return join2(tmpdir(), "blip-mcp", "outbox");
+  if (process.env.BLIP_MCP_HOME) return join3(process.env.BLIP_MCP_HOME, "outbox");
+  if (process.platform === "darwin") return join3(homedir2(), "Library", "Application Support", "blip-mcp", "outbox");
+  if (process.platform === "win32") {
+    return join3(process.env.LOCALAPPDATA ?? join3(homedir2(), "AppData", "Local"), "blip-mcp", "outbox");
+  }
+  return join3(tmpdir3(), "blip-mcp", "outbox");
 }
 function textFileName(text) {
   const cleaned = text.slice(0, MAX_NAME_LENGTH * 4).replace(/[\\/:*?"<>|]/g, "-").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().replace(/^\.+/, "");
@@ -29855,17 +30156,18 @@ function textFileName(text) {
     if (Buffer.byteLength(name + char, "utf8") > MAX_NAME_BYTES) break;
     name += char;
   }
-  return `${name.trim() || "Text"}.txt`;
+  name = name.trim().replace(/[. ]+$/, "") || "Text";
+  return `${WINDOWS_RESERVED.test(name) ? `${name} (text)` : name}.txt`;
 }
 function writeTextFile(root2, transferId, text, name) {
-  const dir = join2(root2, transferId);
-  mkdirSync(dir, { recursive: true });
-  const path = join2(dir, textFileName(name?.replace(/\.txt$/i, "") || text));
-  writeFileSync(path, text, "utf8");
+  const dir = join3(root2, transferId);
+  mkdirSync2(dir, { recursive: true });
+  const path = join3(dir, textFileName(name?.replace(/\.txt$/i, "") || text));
+  writeFileSync2(path, text, "utf8");
   return path;
 }
 function removeOutboxEntry(root2, transferId) {
-  rmSync(join2(root2, transferId), { recursive: true, force: true });
+  rmSync(join3(root2, transferId), { recursive: true, force: true });
 }
 function historyLoaded(state, now) {
   if (Object.keys(state.transfers ?? {}).length) return true;
@@ -29881,7 +30183,7 @@ function cleanOutbox(root2, state, now = Date.now()) {
   }
   if (!historyLoaded(state, now)) return;
   for (const entry of entries) {
-    const dir = join2(root2, entry);
+    const dir = join3(root2, entry);
     try {
       if (now - statSync(dir).mtimeMs < GRACE_MS) continue;
       const transfer = state.transfers?.[entry];
@@ -29898,7 +30200,7 @@ var SERVER_VERSION = "0.1.0";
 function expandPath(path) {
   const trimmed = path.trim();
   if (trimmed === "~") return homedir3();
-  if (trimmed.startsWith("~/")) return join3(homedir3(), trimmed.slice(2));
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) return join4(homedir3(), trimmed.slice(2));
   return trimmed;
 }
 function recipientView(r) {
@@ -29946,7 +30248,7 @@ function createServer(options = {}) {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     {
-      instructions: "Sends files, folders and text through the Blip app (blip.net) on this Mac, and manages Blip transfers. Blip must be installed and signed in; it is started in the background if needed. To send: call blip_list_recipients (or blip_search_people for someone who isn't a contact), then blip_send_files or blip_send_text. File paths are absolute paths on this Mac. Sending delivers real files to real people: only send what the user asked for, to whom they asked."
+      instructions: "Sends files, folders and text through the Blip app (blip.net) on this computer, and manages Blip transfers. Blip must be installed and signed in; it is started in the background if needed. To send: call blip_list_recipients (or blip_search_people for someone who isn't a contact), then blip_send_files or blip_send_text. File paths are absolute paths on this computer. Sending delivers real files to real people: only send what the user asked for, to whom they asked."
     }
   );
   async function state() {
@@ -30051,7 +30353,7 @@ function createServer(options = {}) {
       description: "Send files and folders (any size) to a device or person through Blip. Returns the transfer id once the transfer has started; use blip_wait_for_transfer or blip_list_transfers to follow it. Files go to your own devices right away; other people may need to accept.",
       inputSchema: {
         recipient: recipientArg,
-        paths: external_exports.array(external_exports.string().min(1)).min(1).describe("Absolute paths of the files and folders on this Mac. ~ is expanded.")
+        paths: external_exports.array(external_exports.string().min(1)).min(1).describe("Absolute paths of the files and folders on this computer. ~ is expanded.")
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
     },
@@ -30060,7 +30362,7 @@ function createServer(options = {}) {
       const relative = locations.filter((p) => !isAbsolute(p));
       if (relative.length) throw new Error(`Use absolute paths. Not absolute: ${relative.join(", ")}`);
       const resolved = locations.map((p) => resolve(p));
-      const missing = resolved.filter((p) => !existsSync2(p));
+      const missing = resolved.filter((p) => !existsSync3(p));
       if (missing.length) throw new Error(`Not found: ${missing.join(", ")}`);
       const s = await state();
       const to = resolveRecipient(s, recipient);
@@ -30096,7 +30398,7 @@ function createServer(options = {}) {
         if (!started) removeOutboxEntry(outboxRoot, transferId);
         throw error2;
       }
-      return { sent_to: to.name, transfer_id: transferId, file_name: path.split("/").pop() };
+      return { sent_to: to.name, transfer_id: transferId, file_name: basename(path) };
     }
   );
   tool(
@@ -30167,7 +30469,7 @@ function createServer(options = {}) {
       }
       const folder = save_path ? resolve(expandPath(save_path)) : "";
       if (save_path && !isAbsolute(expandPath(save_path))) throw new Error("save_path must be an absolute path.");
-      if (folder && !existsSync2(folder)) throw new Error(`Folder not found: ${folder}`);
+      if (folder && !existsSync3(folder)) throw new Error(`Folder not found: ${folder}`);
       await client.dispatch("event.TransferAcceptanceRequested", { transfer_id: row.id, save_path: folder });
       return `Accepted "${row.title}" from ${row.peerName}.`;
     }
@@ -30240,7 +30542,7 @@ function createServer(options = {}) {
       if (args.save_folder !== void 0) {
         const raw = expandPath(args.save_folder);
         if (raw && !isAbsolute(raw)) throw new Error("save_folder must be an absolute path.");
-        if (raw && !existsSync2(raw)) throw new Error(`Folder not found: ${raw}`);
+        if (raw && !existsSync3(raw)) throw new Error(`Folder not found: ${raw}`);
         await client.dispatch("event.TransferSetCustomDefaultSavePath", { path: raw ? resolve(raw) : "" });
         changed.push(raw ? `save folder ${resolve(raw)}` : "save folder back to Downloads");
       }

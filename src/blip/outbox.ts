@@ -12,10 +12,14 @@ import { TransferStatus, type BlipState } from "./types";
 const MAX_NAME_LENGTH = 128;
 const MAX_NAME_BYTES = 200;
 const GRACE_MS = 10 * 60 * 1000;
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 
 export function defaultOutboxRoot() {
   if (process.env.BLIP_MCP_HOME) return join(process.env.BLIP_MCP_HOME, "outbox");
   if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", "blip-mcp", "outbox");
+  if (process.platform === "win32") {
+    return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "blip-mcp", "outbox");
+  }
   return join(tmpdir(), "blip-mcp", "outbox");
 }
 
@@ -34,7 +38,8 @@ export function textFileName(text: string): string {
     if (Buffer.byteLength(name + char, "utf8") > MAX_NAME_BYTES) break;
     name += char;
   }
-  return `${name.trim() || "Text"}.txt`;
+  name = name.trim().replace(/[. ]+$/, "") || "Text";
+  return `${WINDOWS_RESERVED.test(name) ? `${name} (text)` : name}.txt`;
 }
 
 /** `name` replaces the text-derived file name. */
