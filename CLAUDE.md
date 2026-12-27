@@ -7,13 +7,17 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
 
 - Built and pushed on branch `claude/compassionate-turing-6hzz59`. `main` has only the initial commit.
 - Tests pass against a simulated Blip (`test/fake-blip.ts`).
-- **Never run against the real Blip app, and never run on real Windows.** The first real send is the next step.
+- **Real sends work on macOS** (2026-12-26, Blip 1.2.9): status, list recipients, a file to an
+  own device (phone) and a file to a contact all succeeded, run from `dist/index.js`.
+- **Never run on real Windows.** That is the next step.
+- Not yet tried for real: send text, people search, accept or decline, pause/resume/cancel, settings.
 
 ## How it works
 
 - Blip has no public API. The server talks to the Blip app on the same computer over Blip's local
   Unix-domain socket, the way Blip's own window does. The protocol is undocumented; it was taken
-  from the MIT-licensed Blip Raycast extension (see `NOTICE`), verified there against Blip 1.2.8.
+  from the MIT-licensed Blip Raycast extension (see `NOTICE`), verified there against Blip 1.2.8
+  and here against 1.2.9 on macOS.
 - Wire format: DRPC framing (`src/blip/drpc.ts`) carrying protobuf (`src/blip/blip-schema.json`).
 - Two RPCs only: `GetState` (whole app state; long-polls when given the last state id) and
   `Dispatch` (one event that performs an action).
@@ -41,6 +45,7 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
 - `npm install` once, then `npm test` and `npm run build`.
 - Set `BLIP_TEST_PWSH` to a PowerShell executable to also run the Windows helper tests.
 - Register in Claude Code: `claude mcp add blip --scope user -- node "<folder>\dist\index.js"`.
+- On a Mac without Node: `brew install node`.
 
 ## Rules for changes
 
@@ -50,10 +55,17 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
 - Keep the dispatch allowlist in `client.ts` narrow: no logout, device removal or blocking events.
 - Sends are real: the tools deliver real files to real people.
 
+## Known pitfalls
+
+- macOS: if Blip's cache folder is cleared while Blip is running, the socket file disappears from
+  disk although Blip still holds it open, and nothing can connect. Quit and reopen Blip.
+- A send to an offline device or contact sits at "Waiting for Recipient" (about 20 to 30 seconds
+  in the first tests) before it completes; use `blip_wait_for_transfer`.
+
 ## Next steps
 
-1. On the PC: register the server, then send a small file to one of your own devices.
-2. If it fails, the likely places are the PowerShell helper (Add-Type or the AF_UNIX connect on
-   .NET Framework), the socket path, or starting the Store version of Blip.
-3. Then try send to a contact, text, search, and accept or decline of an incoming transfer.
-4. Merge the branch into `main` once a real send works.
+1. On the Mac: try send text, people search, and accept or decline of an incoming transfer.
+2. On the PC: register the server, then send a small file to one of your own devices.
+3. If Windows fails, the likely places are the PowerShell helper (Add-Type or the AF_UNIX connect
+   on .NET Framework), the socket path, or starting the Store version of Blip.
+4. Merge the branch into `main` (the condition, a working real send, is met on macOS).
