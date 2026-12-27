@@ -16,9 +16,9 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
   Homebrew Node path as the command. Confirmed loading in the Code tab; Cowork not yet checked.
 - **Runs on real Windows** (2026-12-26, Windows 10, Node 26, Store version of Blip, run from
   `dist/index.js`): the PowerShell helper connects to Blip's socket. Pass: status, recipients, search,
-  send files (to an own device, accepted there), send text (after the outbox fix below), list, wait,
-  remove, settings (changed and restored). Not yet tested for real on Windows: pause/resume/cancel,
-  accept and decline; they need someone at a second device.
+  send files and send text (delivered to own devices; text after the outbox fix below), list, wait,
+  pause/resume/cancel, remove, settings (changed and restored). Not yet tested for real on Windows:
+  accept and decline, which need another device to send to the PC.
 - Registered on the PC in the Claude desktop app and confirmed loading in the Code tab. The Store
   version of Claude keeps its config somewhere else than the docs first said (see Known pitfalls).
 
@@ -78,6 +78,8 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
   it; only cancel is possible then. Pause and resume need a transfer that is moving.
 - A cancelled transfer disappears from Blip's history, so there is nothing to remove afterwards.
 - To test pause/resume with a small file, set `upload_limit_mbps` to 1 first, then restore it to 0.
+  The file must be random data: Blip compresses, so 20 MB of zeros finishes in under a second even
+  at 1 Mbps.
 - The desktop app does not have Homebrew on its PATH: give it `/opt/homebrew/bin/node`, not `node`.
 - Windows: the Store version of the Claude desktop app reads
   `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc\claude_desktop_config.json`, not
@@ -96,6 +98,5 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
 
 ## Next steps
 
-1. On the PC, with someone at a second device: pause/resume/cancel on a moving transfer, then
-   accept (with `save_path`) and decline an incoming one.
+1. On the PC: accept (with `save_path`) and decline a transfer sent to it from another device.
 2. Confirm the tools show up in Cowork, on either computer.
