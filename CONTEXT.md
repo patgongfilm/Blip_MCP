@@ -14,7 +14,9 @@ This repository is public: keep names, emails and device ids of real people out 
 - The Mac folder and GitHub are identical. Standing rule from the owner: **push with every
   commit, and never leave the local folder out of sync with GitHub.**
 - All 11 tools pass against the real Blip app on macOS (Blip 1.2.9).
-- Nothing has run on Windows yet. That is the next job.
+- The PC mirror is set up (2026-12-26): the simulated tests pass on Windows, the server reaches the
+  real Blip app there, and it is registered in the Claude desktop app. Only status, recipients and
+  the start of a send have been tested for real on Windows so far.
 
 ## What was done in the Mac session
 
@@ -61,6 +63,24 @@ This repository is public: keep names, emails and device ids of real people out 
 - A cancelled transfer disappears from Blip's history, so remove only applies to finished ones.
 - Blip 1.2.9 speaks the same protocol as 1.2.8.
 
+## What was done in the first PC session (2026-12-26)
+
+1. **Cloned `main`** into the PC folder. Git, Node 26 and the GitHub CLI were already installed
+   and signed in.
+2. **`npm install`, then `npm test` hung.** The simulated Blip listened on a socket file, which
+   Node on Windows refuses (`listen EACCES`), so the test setup never finished.
+3. **Made the simulated tests run on Windows.** On Windows the fake Blip now listens on a loopback
+   TCP port, and a PowerShell helper of its own holds the socket file and relays to it. .NET
+   Framework's `Socket.Accept` crashes on Unix sockets, so that helper calls `ws2_32.dll` directly.
+   Result: 15 of 15 pass, including the two Windows helper tests, which now always run on Windows.
+   Only test files changed; `src` and `dist/index.js` are untouched.
+4. **Registered the server in the Claude desktop app.** The PC has the Store version of Claude,
+   whose config file is not where step 5 below first said. After restarting Claude the tools
+   appeared in the Code tab.
+5. **Tested for real** from `dist/index.js`: Blip status and list recipients pass (the PowerShell
+   helper's first run against the real Blip socket). A small file sent to an own device was
+   created and sat at "Waiting for Recipient", because that device does not auto-accept.
+
 ## Where the server has to run
 
 It cannot be hosted in the cloud. It talks to the Blip app on the same computer, and the files it
@@ -88,19 +108,20 @@ Run these in PowerShell on the PC. Blip must be installed and signed in.
    cd Blip_MCP_Dev
    ```
 
-4. Run the simulated tests, this time with the Windows helper tests switched on:
+4. Run the simulated tests:
 
    ```powershell
    npm install
-   $env:BLIP_TEST_PWSH = "powershell.exe"
    npm test
    ```
 
-   The two tests skipped on the Mac should now run. This is the first check of the PowerShell
-   helper on real Windows.
+   All 15 should pass in about 20 seconds. The two Windows helper tests, skipped on the Mac, run
+   by themselves on Windows.
 
-5. Register the server in the Claude desktop app. Edit
-   `%APPDATA%\Claude\claude_desktop_config.json` and add (doubled backslashes, your real path):
+5. Register the server in the Claude desktop app. Edit its `claude_desktop_config.json` and add
+   the entry below (doubled backslashes, your real path). The file is at
+   `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc\` for the Store version of Claude, and at
+   `%APPDATA%\Claude\` for the version installed from claude.ai. Copy the file first as a backup.
 
    ```json
    {
@@ -133,5 +154,5 @@ Run these in PowerShell on the PC. Blip must be installed and signed in.
 
 ## Open items
 
-1. First run on Windows (steps above).
+1. On Windows, finish a real send to an own device and repeat the rest of the tool table.
 2. Confirm the tools show up in Cowork.

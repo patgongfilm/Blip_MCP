@@ -204,8 +204,10 @@ test("the built bundle runs over stdio", async () => {
 });
 
 // The Windows helper is plain PowerShell + C#, so PowerShell on any platform can exercise it.
-// Set BLIP_TEST_PWSH to a PowerShell executable to run this.
-test("the Windows helper relays calls to Blip's socket", { skip: !process.env.BLIP_TEST_PWSH }, async () => {
+// It always runs on Windows; elsewhere set BLIP_TEST_PWSH to a PowerShell executable to run it.
+const skipHelper = !process.env.BLIP_TEST_PWSH && process.platform !== "win32";
+
+test("the Windows helper relays calls to Blip's socket", { skip: skipHelper }, async () => {
   const client = new BlipClient({ endpoint: socket, bridgePowerShell: process.env.BLIP_TEST_PWSH });
   const server = createServer({ client, outboxRoot: outbox });
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -241,7 +243,7 @@ test("the Windows helper relays calls to Blip's socket", { skip: !process.env.BL
   }
 });
 
-test("the Windows helper refuses connections without the token", { skip: !process.env.BLIP_TEST_PWSH }, async () => {
+test("the Windows helper refuses connections without the token", { skip: skipHelper }, async () => {
   const { WindowsBridge } = await import("../src/blip/windows-bridge");
   const { createConnection } = await import("node:net");
   const bridge = new WindowsBridge(() => socket, process.env.BLIP_TEST_PWSH);

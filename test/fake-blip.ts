@@ -1,12 +1,175 @@
 /**
  * A stand-in for Blip's engine: a Unix socket that speaks the same DRPC + protobuf protocol
  * (GetState with long-poll, Dispatch) and simulates transfers. For tests only.
+ *
+ * On Windows, Node can't listen on a Unix socket file (its "path" servers are named pipes), so
+ * the fake listens on a loopback TCP port and a PowerShell helper owns the socket file, relaying
+ * each connection to that port. It is the mirror image of src/blip/windows-bridge.ts.
  */
-import { statSync } from "node:fs";
-import { createServer, type Server, type Socket } from "node:net";
-import { basename } from "node:path";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { FrameKind, FrameParser, encodeFrame } from "../src/blip/drpc";
 import { decode, encode } from "../src/blip/schema";
+
+/** Written for Windows PowerShell 5.1 (.NET Framework 4.x, C# 5): no newer syntax. */
+const LISTENER_SCRIPT = String.raw`param([string]$SocketPath, [int]$Port, [int]$ParentPid)
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+namespace FakeBlipListener
+{
+    public class UnixEndPoint : EndPoint
+    {
+        private readonly byte[] path;
+        public UnixEndPoint(string socketPath) { path = Encoding.UTF8.GetBytes(socketPath); }
+        public override AddressFamily AddressFamily { get { return AddressFamily.Unix; } }
+        public override SocketAddress Serialize()
+        {
+            SocketAddress address = new SocketAddress(AddressFamily.Unix, 2 + path.Length + 1);
+            for (int i = 0; i < path.Length; i++) address[2 + i] = path[i];
+            address[2 + path.Length] = 0;
+            return address;
+        }
+        public override EndPoint Create(SocketAddress address) { return this; }
+    }
+
+    /** An accepted connection, held as a raw handle: Socket.Accept crashes on Unix sockets in .NET Framework. */
+    public class Peer
+    {
+        [DllImport("ws2_32.dll")] private static extern int recv(IntPtr s, byte[] buf, int len, int flags);
+        [DllImport("ws2_32.dll")] private static extern int send(IntPtr s, byte[] buf, int len, int flags);
+        [DllImport("ws2_32.dll")] private static extern int closesocket(IntPtr s);
+
+        private readonly IntPtr handle;
+        private readonly object gate = new object();
+        private bool closed;
+        public Peer(IntPtr socket) { handle = socket; }
+
+        public int Receive(byte[] buffer) { return recv(handle, buffer, buffer.Length, 0); }
+
+        public bool Send(byte[] buffer, int count)
+        {
+            byte[] rest = buffer;
+            int left = count;
+            while (left > 0)
+            {
+                int sent = send(handle, rest, left, 0);
+                if (sent <= 0) return false;
+                left -= sent;
+                if (left > 0)
+                {
+                    byte[] next = new byte[left];
+                    Buffer.BlockCopy(rest, sent, next, 0, left);
+                    rest = next;
+                }
+            }
+            return true;
+        }
+
+        public void Close()
+        {
+            lock (gate)
+            {
+                if (closed) return;
+                closed = true;
+                closesocket(handle);
+            }
+        }
+    }
+
+    public static class Program
+    {
+        [DllImport("ws2_32.dll")] private static extern IntPtr accept(IntPtr s, IntPtr addr, IntPtr addrlen);
+
+        public static void Run(string path, int port, int parentPid)
+        {
+            if (Encoding.UTF8.GetByteCount(path) > 107) throw new Exception("socket path too long");
+            Thread watcher = new Thread(delegate()
+            {
+                try { Process.GetProcessById(parentPid).WaitForExit(); } catch (Exception) { }
+                Environment.Exit(0);
+            });
+            watcher.IsBackground = true;
+            watcher.Start();
+
+            Socket listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            listener.Bind(new UnixEndPoint(path));
+            listener.Listen(32);
+            Console.Out.WriteLine("READY");
+            Console.Out.Flush();
+            while (true)
+            {
+                IntPtr accepted = accept(listener.Handle, IntPtr.Zero, IntPtr.Zero);
+                if (accepted == new IntPtr(-1)) throw new Exception("accept failed");
+                Peer client = new Peer(accepted);
+                Thread worker = new Thread(delegate() { Serve(client, port); });
+                worker.IsBackground = true;
+                worker.Start();
+            }
+        }
+
+        private static void Serve(Peer client, int port)
+        {
+            Socket tcp = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            try
+            {
+                tcp.NoDelay = true;
+                tcp.Connect(new IPEndPoint(IPAddress.Loopback, port));
+            }
+            catch (Exception)
+            {
+                client.Close();
+                return;
+            }
+            Thread up = new Thread(delegate()
+            {
+                try
+                {
+                    byte[] buffer = new byte[65536];
+                    while (true)
+                    {
+                        int read = client.Receive(buffer);
+                        if (read <= 0) break;
+                        int sent = 0;
+                        while (sent < read) sent += tcp.Send(buffer, sent, read - sent, SocketFlags.None);
+                    }
+                }
+                catch (Exception) { }
+                client.Close();
+                try { tcp.Close(); } catch (Exception) { }
+            });
+            up.IsBackground = true;
+            up.Start();
+
+            try
+            {
+                byte[] down = new byte[65536];
+                while (true)
+                {
+                    int read = tcp.Receive(down, 0, down.Length, SocketFlags.None);
+                    if (read <= 0) break;
+                    if (!client.Send(down, read)) break;
+                }
+            }
+            catch (Exception) { }
+            client.Close();
+            try { tcp.Close(); } catch (Exception) { }
+        }
+    }
+}
+'@
+[FakeBlipListener.Program]::Run($SocketPath, $Port, $ParentPid)
+`;
 
 const ME = "user-me";
 const now = () => ({ seconds: String(Math.floor(Date.now() / 1000)), nanos: 0 });
@@ -221,13 +384,86 @@ export class FakeBlip {
     });
   }
 
-  listen(path: string) {
-    this.server = createServer((socket) => this.onConnection(socket));
-    return new Promise<void>((done) => this.server!.listen(path, done));
+  private listener?: ChildProcess;
+  private socketPath?: string;
+
+  async listen(path: string) {
+    const server = createServer((socket) => this.onConnection(socket));
+    this.server = server;
+    if (process.platform !== "win32") {
+      await new Promise<void>((done, failed) => {
+        server.once("error", failed);
+        server.listen(path, done);
+      });
+      return;
+    }
+    await new Promise<void>((done, failed) => {
+      server.once("error", failed);
+      server.listen(0, "127.0.0.1", done);
+    });
+    await this.startWindowsListener(path, (server.address() as AddressInfo).port);
   }
 
-  close() {
+  /** Windows only: PowerShell owns the socket file and relays it to the fake's TCP port. */
+  private startWindowsListener(path: string, port: number) {
+    const dir = join(tmpdir(), "blip-mcp");
+    mkdirSync(dir, { recursive: true });
+    const script = join(dir, "fake-blip-listener.ps1");
+    writeFileSync(script, LISTENER_SCRIPT, "utf8");
+    const powershell = process.env.BLIP_TEST_PWSH || "powershell.exe";
+    const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script];
+    const child = spawn(powershell, [...args, "-SocketPath", path, "-Port", String(port), "-ParentPid", String(process.pid)], {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    this.listener = child;
+    this.socketPath = path;
+    return new Promise<void>((done, failed) => {
+      let out = "";
+      let err = "";
+      const timer = setTimeout(() => {
+        child.kill();
+        failed(new Error("The fake Blip's Windows listener didn't start in time."));
+      }, 30000);
+      child.stdout!.on("data", (chunk: Buffer) => {
+        out += chunk.toString("utf8");
+        if (out.includes("READY")) {
+          clearTimeout(timer);
+          done();
+        }
+      });
+      child.stderr!.on("data", (chunk: Buffer) => (err = (err + chunk.toString("utf8")).slice(-2000)));
+      child.on("error", (error) => {
+        clearTimeout(timer);
+        failed(error);
+      });
+      child.on("exit", (code) => {
+        clearTimeout(timer);
+        failed(new Error(`The fake Blip's Windows listener stopped: ${err.trim() || `exit code ${code}`}`));
+      });
+    });
+  }
+
+  async close() {
     for (const wake of this.waiters.splice(0)) wake();
-    return new Promise<void>((done) => (this.server ? this.server.close(() => done()) : done()));
+    if (this.listener) {
+      const child = this.listener;
+      this.listener = undefined;
+      await new Promise<void>((done) => {
+        child.once("exit", () => done());
+        if (!child.kill()) done();
+      });
+      // Node can't stat a Windows socket file, so removing it may fail; the temp folder is disposable.
+      try {
+        if (this.socketPath) rmSync(this.socketPath, { force: true });
+      } catch {
+        // Left behind in the temp folder.
+      }
+    }
+    const server = this.server;
+    if (!server) return;
+    // Connections relayed by the Windows listener may still be open.
+    (server as Server & { closeAllConnections?: () => void }).closeAllConnections?.();
+    await new Promise<void>((done) => server.close(() => done()));
   }
 }

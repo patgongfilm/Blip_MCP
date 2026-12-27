@@ -7,13 +7,18 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
 
 - Everything is on `main` (merged 2026-12-26). The old work branch `claude/compassionate-turing-6hzz59`
   is kept level with `main`; work on `main`.
-- Tests pass against a simulated Blip (`test/fake-blip.ts`).
+- Tests pass against a simulated Blip (`test/fake-blip.ts`) on macOS and on Windows (15 of 15 on
+  Windows, 2026-12-26, including the two Windows helper tests).
 - **All 11 tools work for real on macOS** (2026-12-26, Blip 1.2.9, run from `dist/index.js`):
   status, recipients, search, send files (own device and a contact), send text, list, wait,
   pause/resume/cancel, remove, settings (changed and restored), accept (with `save_path`) and decline.
 - Registered on the Mac in the Claude desktop app (`claude_desktop_config.json`), with the absolute
   Homebrew Node path as the command. Confirmed loading in the Code tab; Cowork not yet checked.
-- **Never run on real Windows.** That is the next step.
+- **Runs on real Windows** (2026-12-26, Windows 10, Node 26, Store version of Blip, run from
+  `dist/index.js`): the PowerShell helper connects to Blip's socket; status and recipients pass, and
+  a send to an own device was created. The other tools are not yet tested for real on Windows.
+- Registered on the PC in the Claude desktop app and confirmed loading in the Code tab. The Store
+  version of Claude keeps its config somewhere else than the docs first said (see Known pitfalls).
 
 ## How it works
 
@@ -41,12 +46,15 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
 - `src/blip/outbox.ts`: temp files for sent text, cleaned up when the transfer ends.
 - `src/blip/endpoint.ts`: socket paths and launching Blip per platform.
 - `test/server.test.ts`: end-to-end tests through an MCP client.
+- `test/fake-blip.ts`: the simulated Blip. On Windows it listens on a loopback TCP port and its own
+  PowerShell helper owns the socket file and relays to that port (the mirror of `windows-bridge.ts`).
 - `dist/index.js`: the committed bundle Claude actually runs.
 
 ## Commands
 
 - `npm install` once, then `npm test` and `npm run build`.
-- Set `BLIP_TEST_PWSH` to a PowerShell executable to also run the Windows helper tests.
+- The Windows helper tests always run on Windows. Elsewhere, set `BLIP_TEST_PWSH` to a PowerShell
+  executable to run them too.
 - Register in Claude Code: `claude mcp add blip --scope user -- node "<folder>\dist\index.js"`.
 - On a Mac without Node: `brew install node`.
 
@@ -69,9 +77,17 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
 - A cancelled transfer disappears from Blip's history, so there is nothing to remove afterwards.
 - To test pause/resume with a small file, set `upload_limit_mbps` to 1 first, then restore it to 0.
 - The desktop app does not have Homebrew on its PATH: give it `/opt/homebrew/bin/node`, not `node`.
+- Windows: the Store version of the Claude desktop app reads
+  `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc\claude_desktop_config.json`, not
+  `%APPDATA%\Claude\claude_desktop_config.json` (that folder exists but holds no config).
+- Windows: Node can't listen on a Unix socket file either (`listen EACCES`), and can't stat or
+  delete one. Anything in the tests that needs the socket file goes through PowerShell.
+- Windows PowerShell 5.1 (.NET Framework): `Socket.Accept` on a Unix socket crashes the process
+  (NullReferenceException, exit 0xC0000005). Connecting is fine, which is all the real helper does.
+  The fake's listener calls `accept`, `recv`, `send` and `closesocket` in `ws2_32.dll` directly.
 
 ## Next steps
 
-1. On the PC: register the server, then send a small file to one of your own devices.
-2. If Windows fails, the likely places are the PowerShell helper (Add-Type or the AF_UNIX connect
-   on .NET Framework), the socket path, or starting the Store version of Blip.
+1. On the PC: finish a send to an own device, then repeat the rest of the tool table for real
+   (search, send text, list, wait, pause/resume/cancel, remove, settings, accept and decline).
+2. Confirm the tools show up in Cowork, on either computer.
