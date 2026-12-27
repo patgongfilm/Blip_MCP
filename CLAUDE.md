@@ -5,7 +5,8 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
 
 ## Status
 
-- Built and pushed on branch `claude/compassionate-turing-6hzz59`. `main` has only the initial commit.
+- Everything is on `main` (merged 2026-12-26). The old work branch `claude/compassionate-turing-6hzz59`
+  is kept level with `main`; work on `main`.
 - Tests pass against a simulated Blip (`test/fake-blip.ts`).
 - **All 11 tools work for real on macOS** (2026-12-26, Blip 1.2.9, run from `dist/index.js`):
   status, recipients, search, send files (own device and a contact), send text, list, wait,
@@ -74,4 +75,3 @@ app (blip.net) on Windows and macOS. Goal: Claude reaches Blip and fires off fil
 1. On the PC: register the server, then send a small file to one of your own devices.
 2. If Windows fails, the likely places are the PowerShell helper (Add-Type or the AF_UNIX connect
    on .NET Framework), the socket path, or starting the Store version of Blip.
-3. Merge the branch into `main` (the condition, a working real send, is met on macOS).

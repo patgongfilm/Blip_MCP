@@ -9,7 +9,8 @@ This repository is public: keep names, emails and device ids of real people out 
 ## Where things stand
 
 - Repository: `https://github.com/patgongfilm/Blip_MCP`
-- Work branch: `claude/compassionate-turing-6hzz59`. `main` still has only the initial README.
+- Everything is on `main` (merged 2026-12-26). The old work branch
+  `claude/compassionate-turing-6hzz59` is kept level with it; work on `main`.
 - The Mac folder and GitHub are identical. Standing rule from the owner: **push with every
   commit, and never leave the local folder out of sync with GitHub.**
 - All 11 tools pass against the real Blip app on macOS (Blip 1.2.9).
@@ -49,6 +50,7 @@ This repository is public: keep names, emails and device ids of real people out 
    | `blip_respond_to_transfer` | Pass: accept into a chosen folder, and decline |
 
 8. **Recorded the results** in `CLAUDE.md` and pushed (commits `beadac6`, `0a4775c`).
+9. **Merged the work branch into `main`** at the owner's request.
 
 ## What the testing taught
 
@@ -79,15 +81,12 @@ Run these in PowerShell on the PC. Blip must be installed and signed in.
 
 2. Sign in to GitHub: `gh auth login`, answering GitHub.com, HTTPS, Yes, Login with a web browser.
 
-3. Clone into the folder you want and switch to the work branch:
+3. Clone into the folder you want (`main` is the branch to use):
 
    ```powershell
    git clone https://github.com/patgongfilm/Blip_MCP Blip_MCP_Dev
    cd Blip_MCP_Dev
-   git checkout claude/compassionate-turing-6hzz59
    ```
-
-   If the branch has been merged by then, stay on `main` instead.
 
 4. Run the simulated tests, this time with the Windows helper tests switched on:
 
@@ -136,5 +135,3 @@ Run these in PowerShell on the PC. Blip must be installed and signed in.
 
 1. First run on Windows (steps above).
 2. Confirm the tools show up in Cowork.
-3. Merge the work branch into `main`. The condition in `CLAUDE.md`, a working real send, is met
-   on macOS; the owner has not yet said to merge.
